@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job-Match Checker</title>
+<style>
+  :root { --bg:#f7f8fa; --card:#fff; --ink:#1c2430; --muted:#5d6b7c; --line:#dde2e8;
+          --blue:#2457c5; --green:#117a43; --greenbg:#e3f5ea; --red:#b3261e; --redbg:#fdeceb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background:var(--bg); color:var(--ink); line-height:1.5; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+  label { display:block; font-weight:600; margin-bottom:6px; }
+  textarea { width:100%; min-height: 260px; padding:12px; border:1px solid var(--line);
+             border-radius:10px; font: inherit; resize: vertical; background: var(--card); }
+  textarea:focus { outline: 2px solid var(--blue); border-color: transparent; }
+  .actions { display:flex; gap:10px; margin: 16px 0; flex-wrap: wrap; }
+  button { font: inherit; font-weight:600; padding:10px 18px; border-radius:10px; cursor:pointer;
+           border:1px solid var(--blue); background:var(--blue); color:#fff; }
+  button.secondary { background:#fff; color:var(--blue); }
+  button:focus-visible { outline: 3px solid #9db8f0; outline-offset: 2px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-top:16px; }
+  .score { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  .big { font-size: 2.4rem; font-weight: 700; }
+  .bar { flex:1; min-width:160px; height:12px; background:#e9edf2; border-radius:8px; overflow:hidden; }
+  .bar > div { height:100%; background: var(--blue); width:0; transition: width .4s; }
+  .tags { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+  .tag { padding:4px 10px; border-radius:999px; font-size:.9rem; border:1px solid transparent; }
+  .tag.ok { background:var(--greenbg); color:var(--green); border-color:#b9e3c9; }
+  .tag.miss { background:var(--redbg); color:var(--red); border-color:#f3c5c2; }
+  h2 { font-size: 1.1rem; margin: 0 0 4px; }
+  .note { color: var(--muted); font-size:.9rem; }
+  .hidden { display:none; }
+  ul { margin: 6px 0 0 18px; padding:0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Job-Match Checker</h1>
+  <p class="sub">Paste a job description and your CV. See which keywords match and which are missing.
+     Everything runs in your browser. Nothing is stored or sent anywhere.</p>
+
+  <div class="grid">
+    <div>
+      <label for="jd">Job description</label>
+      <textarea id="jd" placeholder="Paste the job description here..."></textarea>
+    </div>
+    <div>
+      <label for="cv">Your CV (plain text)</label>
+      <textarea id="cv" placeholder="Paste your CV text here..."></textarea>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button id="compare" type="button">Compare</button>
+    <button id="example" class="secondary" type="button">Load example</button>
+    <button id="clear" class="secondary" type="button">Clear</button>
+  </div>
+
+  <div id="results" class="hidden" aria-live="polite">
+    <div class="card">
+      <div class="score">
+        <div class="big" id="pct">0%</div>
+        <div class="bar" role="img" aria-label="Match percentage"><div id="barfill"></div></div>
+      </div>
+      <p class="note" id="summary"></p>
+    </div>
+
+    <div class="card">
+      <h2>Matched keywords</h2>
+      <div class="tags" id="matched"></div>
+    </div>
+
+    <div class="card">
+      <h2>Missing keywords</h2>
+      <p class="note">Sorted by how often they appear in the job description.</p>
+      <div class="tags" id="missing"></div>
+    </div>
+
+    <div class="card">
+      <h2>What to do next</h2>
+      <div id="next"></div>
+      <p class="note">Only add a keyword to your CV if it is genuinely true for you. Keyword matching is a rough guide, not a verdict.</p>
+    </div>
+  </div>
+</main>
+
+<script>
+/* ---------- Core logic (no DOM needed, so it can be tested in Node) ---------- */
+
+// Known skills. Each has a display name and the spellings that count as a match.
+var SKILLS = [
+  { name: "Python", alias: ["python"] },
+  { name: "SQL", alias: ["sql"] },
+  { name: "Java", alias: ["java"] },
+  { name: "JavaScript", alias: ["javascript"] },
+  { name: "TypeScript", alias: ["typescript"] },
+  { name: "Scala", alias: ["scala"] },
+  { name: "Bash", alias: ["bash", "shell scripting"] },
+  { name: "C++", alias: ["c++"] },
+  { name: "C#", alias: ["c#"] },
+  { name: "Spark", alias: ["spark", "pyspark"] },
+  { name: "Databricks", alias: ["databricks"] },
+  { name: "Delta Lake", alias: ["delta lake", "delta tables"] },
+  { name: "Snowflake", alias: ["snowflake"] },
+  { name: "dbt", alias: ["dbt"] },
+  { name: "Airflow", alias: ["airflow"] },
+  { name: "Dagster", alias: ["dagster"] },
+  { name: "Kafka", alias: ["kafka"] },
+  { name: "AWS", alias: ["aws", "amazon web services"] },
+  { name: "Azure", alias: ["azure"] },
+  { name: "GCP", alias: ["gcp", "google cloud"] },
+  { name: "S3", alias: ["s3"] },
+  { name: "Lambda", alias: ["lambda"] },
+  { name: "Terraform", alias: ["terraform"] },
+  { name: "Docker", alias: ["docker"] },
+  { name: "Kubernetes", alias: ["kubernetes", "k8s"] },
+  { name: "Git", alias: ["git", "github", "gitlab"] },
+  { name: "CI/CD", alias: ["ci/cd", "cicd", "continuous integration", "github actions"] },
+  { name: "Power BI", alias: ["power bi", "powerbi"] },
+  { name: "Tableau", alias: ["tableau"] },
+  { name: "Looker", alias: ["looker"] },
+  { name: "Excel", alias: ["excel"] },
+  { name: "pandas", alias: ["pandas"] },
+  { name: "NumPy", alias: ["numpy"] },
+  { name: "scikit-learn", alias: ["scikit-learn", "sklearn", "scikit learn"] },
+  { name: "PyTorch", alias: ["pytorch"] },
+  { name: "TensorFlow", alias: ["tensorflow"] },
+  { name: "LLMs", alias: ["llm", "llms", "large language model", "large language models"] },
+  { name: "RAG", alias: ["rag", "retrieval augmented generation", "retrieval-augmented generation"] },
+  { name: "AI agents", alias: ["ai agent", "ai agents", "agents", "agentic"] },
+  { name: "Prompt engineering", alias: ["prompt engineering", "prompting", "prompts"] },
+  { name: "Machine learning", alias: ["machine learning", "ml"] },
+  { name: "NLP", alias: ["nlp", "natural language processing"] },
+  { name: "ETL/ELT", alias: ["etl", "elt"] },
+  { name: "Data pipelines", alias: ["data pipeline", "data pipelines", "pipelines", "pipeline"] },
+  { name: "Data modelling", alias: ["data modelling", "data modeling"] },
+  { name: "Data warehouse", alias: ["data warehouse", "data warehousing", "warehouse"] },
+  { name: "Data quality", alias: ["data quality", "data validation"] },
+  { name: "APIs", alias: ["api", "apis", "rest api", "restful"] },
+  { name: "JSON", alias: ["json"] },
+  { name: "Integrations", alias: ["integration", "integrations"] },
+  { name: "React", alias: ["react", "reactjs", "react.js"] },
+  { name: "Next.js", alias: ["next.js", "nextjs"] },
+  { name: "Node.js", alias: ["node.js", "nodejs"] },
+  { name: "n8n", alias: ["n8n"] },
+  { name: "Zapier", alias: ["zapier"] },
+  { name: "Automation", alias: ["automation", "automations", "automate", "automating"] },
+  { name: "Prototyping", alias: ["prototype", "prototyping", "prototypes"] },
+  { name: "Vibe coding", alias: ["vibe-code", "vibe code", "vibe coding", "vibe-coded", "vibe coded", "vibe-coding"] },
+  { name: "PostgreSQL", alias: ["postgres", "postgresql"] },
+  { name: "MySQL", alias: ["mysql"] },
+  { name: "MongoDB", alias: ["mongodb"] },
+  { name: "NoSQL", alias: ["nosql"] },
+  { name: "Agile", alias: ["agile", "scrum"] },
+  { name: "Statistics", alias: ["statistics", "statistical"] },
+  { name: "Dashboards", alias: ["dashboard", "dashboards"] },
+  { name: "Stakeholders", alias: ["stakeholder", "stakeholders"] }
+];
+
+var STOPWORDS = new Set(("a about above after again all also am an and any are as at be because been before being below " +
+  "between both but by can cannot could did do does doing down during each few for from further had has have having he her " +
+  "here hers him his how i if in into is it its just may me more most must my no nor not now of off on once only or other our " +
+  "ours out over own same she should so some such than that the their theirs them then there these they this those through to " +
+  "too under until up us very was we were what when where which while who whom why will with would you your yours " +
+  "role team work working experience ability skills strong good great new help best well able across within including " +
+  "looking join company business people need needs want like make using use used get also etc plus real keen " +
+  "years year day days time one two three high level based end hands deep fast happy genuinely apps tools bring build ship things thing iterate take send links built real record track ideas whole level").split(/\s+/));
+
+function escapeRegex(s) {
+  return s.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
+}
+
+function buildMatcher(aliases) {
+  var parts = aliases.map(function (a) {
+    return escapeRegex(a).replace(/\s+/g, "[\\s\\-]+");
+  });
+  // Not part of a longer word. Allows terms like c++, c#, node.js, ci/cd.
+  return new RegExp("(?<![A-Za-z0-9+#])(?:" + parts.join("|") + ")(?![A-Za-z0-9+#])", "gi");
+}
+
+function countMatches(text, re) {
+  re.lastIndex = 0;
+  var m = text.match(re);
+  return m ? m.length : 0;
+}
+
+// Other frequent words in the job description that are not in the skills list.
+function frequentTerms(jd, skillWordsToSkip) {
+  var counts = {};
+  var words = jd.toLowerCase().match(/[a-z][a-z0-9+#.\-]{3,}/g) || [];
+  words.forEach(function (w) {
+    w = w.replace(/[.\-]+$/, "");
+    if (w.length < 4 || STOPWORDS.has(w) || skillWordsToSkip.has(w)) return;
+    counts[w] = (counts[w] || 0) + 1;
+  });
+  return Object.keys(counts)
+    .filter(function (w) { return counts[w] >= 3; })
+    .sort(function (a, b) { return counts[b] - counts[a] || a.localeCompare(b); })
+    .slice(0, 8)
+    .map(function (w) { return { name: w, jdCount: counts[w], kind: "term" }; });
+}
+
+function analyze(jd, cv) {
+  jd = (jd || "").trim();
+  cv = (cv || "").trim();
+  var items = [];
+  var skipWords = new Set();
+
+  SKILLS.forEach(function (s) {
+    var re = buildMatcher(s.alias);
+    var inJd = countMatches(jd, re);
+    if (inJd > 0) {
+      items.push({ name: s.name, jdCount: inJd, kind: "skill", re: buildMatcher(s.alias) });
+      s.alias.forEach(function (a) { a.split(/\s+/).forEach(function (w) { skipWords.add(w.toLowerCase()); }); });
+      skipWords.add(s.name.toLowerCase());
+    }
+  });
+
+  frequentTerms(jd, skipWords).forEach(function (t) {
+    t.re = buildMatcher([t.name]);
+    items.push(t);
+  });
+
+  var matched = [], missing = [];
+  var totalWeight = 0, matchedWeight = 0;
+  items.forEach(function (it) {
+    var weight = Math.min(it.jdCount, 3) * (it.kind === "skill" ? 2 : 1);
+    it.weight = weight;
+    totalWeight += weight;
+    var inCv = countMatches(cv, it.re) > 0;
+    delete it.re;
+    if (inCv) { matched.push(it); matchedWeight += weight; } else { missing.push(it); }
+  });
+
+  function byImportance(a, b) { return b.weight - a.weight || b.jdCount - a.jdCount || a.name.localeCompare(b.name); }
+  matched.sort(byImportance);
+  missing.sort(byImportance);
+
+  var percent = totalWeight ? Math.round((matchedWeight / totalWeight) * 100) : 0;
+  return { percent: percent, matched: matched, missing: missing, total: items.length };
+}
+
+/* ---------- Page wiring (only runs in a browser) ---------- */
+if (typeof document !== "undefined") {
+  var EXAMPLE_JD =
+    "Data Engineer. You will build and maintain data pipelines in Python and SQL on Databricks and AWS. " +
+    "Experience with Spark, Delta Lake and Terraform is a plus. You will work with APIs and JSON data, " +
+    "write data quality checks, and deploy with CI/CD (GitHub Actions). Power BI dashboards are a nice to have. " +
+    "Strong communication with stakeholders. Docker and Airflow are desirable.";
+  var EXAMPLE_CV =
+    "Data Science MSc graduate. Built a Databricks pipeline using PySpark and Delta Lake with a medallion " +
+    "architecture, ingesting a REST API (JSON) with data quality checks. Python, SQL, Git. Power BI dashboards. " +
+    "Azure Data Fundamentals certified.";
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  function renderTags(container, list, cls) {
+    container.textContent = "";
+    if (!list.length) {
+      var none = document.createElement("span");
+      none.className = "note";
+      none.textContent = "None";
+      container.appendChild(none);
+      return;
+    }
+    list.forEach(function (it) {
+      var span = document.createElement("span");
+      span.className = "tag " + cls;
+      span.textContent = it.name + (it.jdCount > 1 ? " \u00d7" + it.jdCount : "");
+      container.appendChild(span);
+    });
+  }
+
+  function run() {
+    var jd = $("jd").value, cv = $("cv").value;
+    if (!jd.trim() || !cv.trim()) {
+      alert("Please paste both a job description and your CV.");
+      return;
+    }
+    var r = analyze(jd, cv);
+    $("results").classList.remove("hidden");
+    $("pct").textContent = r.percent + "%";
+    $("barfill").style.width = r.percent + "%";
+    $("summary").textContent = r.total
+      ? "Matched " + r.matched.length + " of " + r.total + " keywords found in the job description."
+      : "No recognisable keywords found. Try pasting more of the job description.";
+    renderTags($("matched"), r.matched, "ok");
+    renderTags($("missing"), r.missing, "miss");
+
+    var next = $("next");
+    next.textContent = "";
+    var top = r.missing.slice(0, 3);
+    if (top.length) {
+      var p = document.createElement("p");
+      p.textContent = "Top gaps to consider (only if they genuinely apply to you):";
+      next.appendChild(p);
+      var ul = document.createElement("ul");
+      top.forEach(function (it) {
+        var li = document.createElement("li");
+        li.textContent = it.name + " \u2014 mentioned " + it.jdCount + (it.jdCount === 1 ? " time" : " times");
+        ul.appendChild(li);
+      });
+      next.appendChild(ul);
+    } else {
+      next.textContent = "No gaps found among the keywords detected. Good match.";
+    }
+    $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  $("compare").addEventListener("click", run);
+  $("example").addEventListener("click", function () {
+    $("jd").value = EXAMPLE_JD; $("cv").value = EXAMPLE_CV; run();
+  });
+  $("clear").addEventListener("click", function () {
+    $("jd").value = ""; $("cv").value = ""; $("results").classList.add("hidden");
+  });
+}
+</script>
+</body>
+</html>
