@@ -2,7 +2,7 @@
 
 Paste a job description and your CV, and see which keywords match and which are missing.
 
-**Live demo:** *add your GitHub Pages link here*
+**Live demo:** *[add your GitHub Pages link here](https://userdhairya.github.io/Job-match-checker/)*
 
 ## What it does
 
