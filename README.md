@@ -37,3 +37,7 @@ Built in about an hour with an AI coding assistant (Claude): I defined the idea 
 - Phrase-level matching and synonyms.  
 - Export the gap list.  
 - Add domain skill lists (marketing, finance).
+
+## Results
+<img width="714" height="385" alt="image" src="https://github.com/user-attachments/assets/a9bb3136-4145-4935-8aa2-a1bfbb3c56e7" />
+
